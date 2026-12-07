@@ -650,7 +650,16 @@ input,select{font:inherit;font-weight:600;width:100%;padding:9px 12px;border:2px
 #mic-btn.rec{border-color:var(--bad);background:var(--bad);color:#fff;animation:recpulse 1.4s ease-in-out infinite}
 @keyframes recpulse{50%{opacity:.6}}
 @media (prefers-reduced-motion:reduce){#mic-btn.rec{animation:none}}
-.convo{margin-top:10px;display:flex;flex-direction:column;gap:10px}
+.convo{margin-top:10px;display:flex;flex-direction:column;gap:10px;max-height:var(--convo-h,60vh);overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-gutter:stable}
+.convo > *{flex-shrink:0}
+.convo:empty{display:none}
+.convo:empty + .convo-bar{display:none}
+.convo-bar{display:flex;align-items:center;gap:8px;margin-top:6px}
+.convo-grip{flex:1;height:22px;cursor:ns-resize;touch-action:none;display:flex;align-items:center;justify-content:center;border-radius:8px}
+.convo-grip::before{content:"";width:44px;height:4px;border-radius:4px;background:var(--line)}
+.convo-grip:hover::before,.convo-grip:focus-visible::before,.convo-grip.dragging::before{background:var(--muted)}
+.convo-grip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.convo-bar .linkbtn{font-size:.78rem}
 .q{align-self:flex-end;background:var(--accent);color:#fff;border-radius:12px 12px 2px 12px;padding:8px 12px;max-width:85%;white-space:pre-wrap}
 .a{background:var(--panel2);border-radius:12px 12px 12px 2px;padding:10px 14px;max-width:100%;overflow-x:auto}
 .a > :first-child{margin-top:0}.a > :last-child{margin-bottom:0}
@@ -1249,7 +1258,7 @@ function renderNav() {
   $('#sync-line').textContent = s.text; $('#sync-dot').classList.toggle('bad', !s.ok);
   $('#side-settings').innerHTML = settingsHtml();
   const c = S.courses.find(x => x.id == view);
-  $('#top-title').textContent = c ? c.short : ({ today: 'Today', calendar: 'Calendar', archived: 'Archived', listen: 'Listen', phone: 'Phone', plan: 'This week', courses: 'Courses', cards: 'Flashcards', ask: 'Ask Claude', more: 'More', feedback: 'Feedback', you: 'About you' })[view] || 'Canvas Companion';
+  $('#top-title').textContent = c ? c.short : ({ today: 'Today', calendar: 'Calendar', archived: 'Archived', listen: 'Listen', phone: 'Phone', plan: 'This week', courses: 'Courses', cards: 'Flashcards', ask: 'Ask Claude', more: 'More', feedback: 'Feedback', you: 'About you', rewrite: 'Rewrite' })[view] || 'Canvas Companion';
   applyTheme(theme);
 }
 
@@ -1283,8 +1292,58 @@ function askPanel(courseId = null, dump = false) {
     <div class="att-list" id="att-list"></div>
     <div class="hint">${dump ? 'Ask a question, or list everything on your plate and press Add to plan. ' : ''}Attach homework screenshots or files with 📎, Ctrl+V or drag and drop. Enter to send, Shift+Enter for a new line.</div>
     ${dump ? `<div class="dumprow"><button type="button" class="chip" id="dump-go">＋ Add to plan</button><span class="meta">Work, homework, plans: type it all, Claude sorts it.</span></div><div id="dump-box"></div>` : ''}
-    <div class="convo" id="convo"></div></section>`;
+    <div class="convo" id="convo" style="${convoH() ? `--convo-h:${convoH()}px` : ''}"></div>
+    <div class="convo-bar"><div class="convo-grip" id="convo-grip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Chat height. Drag, or use the up and down arrow keys." aria-valuemin="${CONVO_MIN}" aria-valuemax="${convoMax()}" aria-valuenow="${convoH() || Math.round(innerHeight * 0.6)}" title="Drag to make the chat taller or shorter"></div>
+      <button type="button" class="linkbtn" data-convo="small">Shrink</button><button type="button" class="linkbtn" data-convo="big">Expand</button></div></section>`;
 }
+
+// Chat box height: scrolls inside itself; drag the bar (or use Shrink/Expand) to resize. Remembered on this device.
+const CONVO_MIN = 140;
+const convoMax = () => Math.max(CONVO_MIN + 60, window.innerHeight - 120);
+const clampConvo = h => Math.round(Math.min(Math.max(h, CONVO_MIN), convoMax()));
+function convoH() { let h = 0; try { h = Number(localStorage.getItem('cc-convo-h')) || 0; } catch {} return h > 0 ? clampConvo(h) : 0; }
+function setConvoH(h, save = true) {
+  h = clampConvo(h);
+  const el = $('#convo'), g = $('#convo-grip');
+  if (el) {
+    const follow = el.scrollHeight - el.scrollTop - el.clientHeight < 40; // keep the reader at the newest text if they were there
+    el.style.setProperty('--convo-h', h + 'px');
+    if (follow) el.scrollTop = el.scrollHeight;
+  }
+  if (g) g.setAttribute('aria-valuenow', h);
+  if (save) try { localStorage.setItem('cc-convo-h', String(h)); } catch {}
+}
+let CONVO_DRAG = null; // one pointer at a time
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('#convo-grip'); if (!g || CONVO_DRAG) return;
+  const el = $('#convo'); if (!el) return;
+  e.preventDefault();
+  const d = CONVO_DRAG = { id: e.pointerId, y0: e.clientY, h0: el.getBoundingClientRect().height, h: null };
+  const move = ev => { if (ev.pointerId !== d.id) return; d.h = d.h0 + ev.clientY - d.y0; setConvoH(d.h, false); };
+  const end = ev => {
+    if (ev.pointerId !== d.id) return;
+    for (const [t, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.removeEventListener(t, f);
+    g.removeEventListener('lostpointercapture', end);
+    g.classList.remove('dragging'); CONVO_DRAG = null;
+    if (ev.type === 'pointercancel') setConvoH(d.h0, false); // cancelled: put it back
+    else if (d.h != null) setConvoH(d.h);
+  };
+  // Listen on the window, so letting go anywhere ends the drag even if pointer capture is unavailable.
+  for (const [t, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.addEventListener(t, f);
+  g.addEventListener('lostpointercapture', end);
+  g.classList.add('dragging');
+  try { g.setPointerCapture(e.pointerId); } catch {}
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id !== 'convo-grip' || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const h = $('#convo')?.getBoundingClientRect().height || 400;
+  setConvoH(e.key === 'Home' ? CONVO_MIN : e.key === 'End' ? convoMax() : h + (e.key === 'ArrowDown' ? 40 : -40));
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-convo]'); if (!b) return;
+  setConvoH(b.dataset.convo === 'big' ? convoMax() : 220);
+});
 
 // --- Brain dump: type or say what's on your plate; Claude sorts it into shifts, tasks and events ---
 let DUMP = null;
@@ -1427,12 +1486,15 @@ document.addEventListener('click', e => {
   const un = e.target.closest('[data-unattach]');
   if (un) { const st = askState[view]; st.pending = (st.pending || []).filter(a => a.file !== un.dataset.unattach); renderAttachments(); }
 });
-function renderConvo() {
+function renderConvo(toBottom = false) {
   const st = askState[view]; const el = $('#convo'); if (!el) return;
   renderAttachments();
+  // Stay where the reader is, unless they were already at the bottom (then follow new text).
+  const top = el.scrollTop, atBottom = el.scrollHeight - top - el.clientHeight < 40;
   el.innerHTML = (st?.turns || []).map(t => `<div class="q">${esc(t.q)}${t.attachments?.length ? `<div class="att-list">${t.attachments.map(a => attChip(a, false)).join('')}</div>` : ''}</div>` + (t.status === 'running'
     ? `<div class="a"><span class="thinking">Thinking with ${esc(t.model || 'Claude')} (${t.seconds || 0}s)</span></div>`
     : `<div class="a">${md(t.a || '')}${(t.remembered || []).map(f => `<div class="saved-fact">${f.undone ? `Removed from <button class="linkbtn" data-view="you">About you</button>.` : `Saved to <button class="linkbtn" data-view="you">About you</button>: “${esc(f.text)}” · <button class="linkbtn" data-unremember="${esc(f.id)}">Undo</button>`}</div>`).join('')}<div class="foot">${esc(t.model || '')}${t.seconds ? ' · ' + t.seconds + 's' : ''}${t.cost ? ' · about $' + t.cost.toFixed(2) : ''}</div></div>`)).join('');
+  el.scrollTop = toBottom || atBottom ? el.scrollHeight : top;
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-unremember]'); if (!b) return;
@@ -1445,7 +1507,7 @@ async function ask(question) {
   const history = st.turns.filter(t => t.status === 'done').map(t => ({ q: t.q, a: t.a }));
   if ((st.pending || []).some(a => a.uploading)) { toast('Still adding your file, one second…'); return false; }
   const attachments = (st.pending || []).splice(0);
-  const turn = { q: question, status: 'running', seconds: 0, attachments }; st.turns.push(turn); renderConvo();
+  const turn = { q: question, status: 'running', seconds: 0, attachments }; st.turns.push(turn); renderConvo(true);
   const courseId = isCourse(view) ? Number(view) : view === 'ask' && askCourse ? Number(askCourse) : null;
   const subject = attachments.length ? (st.subject || autoSubject() || '') : '';
   const r = await api('/api/ask', { question, courseId, history, subject, attachments: attachments.map(a => ({ name: a.name, file: a.file, textFile: a.textFile })) });
@@ -1619,6 +1681,7 @@ function renderAsk() {
     ${askPanel(askCourse ? Number(askCourse) : null, true)}</div>`;
 }
 document.addEventListener('change', e => { if (e.target.id === 'ask-course') askCourse = e.target.value; });
+
 
 function renderMore() {
   $('#main').innerHTML = `<div class="page"><h1>More</h1>
@@ -3188,6 +3251,8 @@ function renderWorkEditor() {
       <select data-pp="weekendMax" style="width:auto">${[60, 120, 180, 240, 300, 360, 480].map(v => `<option value="${v}" ${v == p.weekendMax ? 'selected' : ''}>${hrs(v)}</option>`).join('')}</select> on weekends</div>
     <div class="inline">Sessions up to <select data-pp="maxSession" style="width:auto">${[30, 45, 60, 90, 120].map(v => `<option value="${v}" ${v == p.maxSession ? 'selected' : ''}>${hrs(v)}</option>`).join('')}</select>,
       commute <select data-pp="commute" style="width:auto">${[0, 15, 30, 45, 60, 90].map(v => `<option value="${v}" ${v == p.commute ? 'selected' : ''}>${v} min</option>`).join('')}</select> each way to work</div>
+    <div class="inline">Keep <select data-pp="restBefore" style="width:auto">${[0, 60, 120, 240, 360, 480].map(v => `<option value="${v}" ${v == (p.restBefore || 0) ? 'selected' : ''}>${v ? hrs(v) : 'no time'}</option>`).join('')}</select> free before an early-morning or overnight shift and
+      <select data-pp="restAfter" style="width:auto">${[0, 60, 120, 240, 300, 360].map(v => `<option value="${v}" ${v == (p.restAfter || 0) ? 'selected' : ''}>${v ? hrs(v) : 'no time'}</option>`).join('')}</select> after it, for sleep</div>
     <label class="check"><input type="checkbox" data-pp="hyperfocus" ${p.hyperfocus ? 'checked' : ''}> <span><strong>Hyperfocus mode</strong>: no late-night limits or break reminders. Focus sessions go as long as you want.</span></label>
     ${!p.hyperfocus && Date.parse(p.cramUntil || '') > Date.now() ? `<p class="meta" style="margin:0">Cram mode is on until ${new Date(p.cramUntil).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</p>` : ''}</details>
     <details class="sub"><summary>Google Calendar</summary>

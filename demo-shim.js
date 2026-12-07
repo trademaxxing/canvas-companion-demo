@@ -2,6 +2,7 @@
 // The data is a made-up student ("Alex") at a made-up school. Nothing is sent anywhere or saved.
 (function () {
   'use strict';
+  window.CC_DEMO = true; // hides personal-only parts of the page (e.g. the Writing tools card)
   var xhr = new XMLHttpRequest();
   xhr.open('GET', 'demo-data.json', false); // small file, loaded before the app's own script runs
   xhr.send();
